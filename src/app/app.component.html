@@ -1,0 +1,164 @@
+<div class="app">
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">🧬</span>
+      <div>
+        <h1>PGx Processing Dashboard</h1>
+        <p class="sub">Day-to-day sample processing &amp; turnaround metrics</p>
+      </div>
+    </div>
+    <div class="actions">
+      <span class="updated">Updated {{ lastUpdated | date:'mediumTime' }}</span>
+      <button (click)="load()" [disabled]="loading">↻ Refresh</button>
+    </div>
+  </header>
+
+  <div *ngIf="error" class="banner error">{{ error }}</div>
+  <div *ngIf="loading" class="banner">Loading metrics…</div>
+
+  <ng-container *ngIf="!loading && !error && summary">
+    <!-- Summary cards -->
+    <section class="cards">
+      <div class="card">
+        <span class="card-label">Active Lab Numbers</span>
+        <span class="card-value">{{ summary.activeLabNumbers }}</span>
+        <span class="card-hint">in process, not signed out</span>
+      </div>
+      <div class="card">
+        <span class="card-label">Active Batches</span>
+        <span class="card-value">{{ summary.activeBatches }}</span>
+        <span class="card-hint">runs with open samples</span>
+      </div>
+      <div class="card">
+        <span class="card-label">In-Process Samples</span>
+        <span class="card-value">{{ summary.inProcessSamples }}</span>
+        <span class="card-hint">across all stages</span>
+      </div>
+      <div class="card">
+        <span class="card-label">Awaiting Sign-Out</span>
+        <span class="card-value">{{ summary.awaitingSignOut }}</span>
+        <span class="card-hint">report drafted, not finalized</span>
+      </div>
+      <div class="card" [class.alert]="summary.overdueSamples > 0">
+        <span class="card-label">Overdue</span>
+        <span class="card-value">{{ summary.overdueSamples }}</span>
+        <span class="card-hint">past TAT due date</span>
+      </div>
+      <div class="card">
+        <span class="card-label">Reported Today</span>
+        <span class="card-value">{{ summary.reportedToday }}</span>
+        <span class="card-hint">signed out today</span>
+      </div>
+      <div class="card good">
+        <span class="card-label">TAT Compliance</span>
+        <span class="card-value">{{ summary.tatCompliancePct }}%</span>
+        <span class="card-hint">reported within TAT</span>
+      </div>
+      <div class="card">
+        <span class="card-label">Avg TAT</span>
+        <span class="card-value">{{ summary.avgTatDays }}<small>d</small></span>
+        <span class="card-hint">order → reported</span>
+      </div>
+      <div class="card" [class.alert]="summary.reportsWithUnrecoverableDate > 0">
+        <span class="card-label">Unrecoverable Date</span>
+        <span class="card-value">{{ summary.reportsWithUnrecoverableDate }}</span>
+        <span class="card-hint">unlocked, no history row</span>
+      </div>
+    </section>
+
+    <div class="grid">
+      <!-- In-process by stage -->
+      <section class="panel">
+        <h2>In-Process Samples by Stage</h2>
+        <div class="bars">
+          <div class="bar-row" *ngFor="let s of stages">
+            <span class="bar-label">{{ s.stage }}</span>
+            <div class="bar-track">
+              <div class="bar-fill stage" [style.width.%]="pct(s.count, maxStage)"></div>
+            </div>
+            <span class="bar-value">{{ s.count }}</span>
+          </div>
+          <p *ngIf="!stages.length" class="empty">No in-process samples.</p>
+        </div>
+      </section>
+
+      <!-- Aging buckets -->
+      <section class="panel">
+        <h2>Aging of In-Process Samples</h2>
+        <div class="bars">
+          <div class="bar-row" *ngFor="let a of aging">
+            <span class="bar-label">{{ a.bucket }}</span>
+            <div class="bar-track">
+              <div class="bar-fill aging" [style.width.%]="pct(a.count, maxAging)"></div>
+            </div>
+            <span class="bar-value">{{ a.count }}</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Daily throughput -->
+      <section class="panel wide">
+        <h2>Daily Reported Throughput <small>(last 14 days)</small></h2>
+        <div class="column-chart">
+          <div class="col" *ngFor="let t of throughput">
+            <div class="col-bar" [style.height.%]="pct(t.reported, maxThroughput)" [title]="t.reported + ' reported'">
+              <span class="col-val">{{ t.reported }}</span>
+            </div>
+            <span class="col-label">{{ shortDate(t.date) }}</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- Panel breakdown -->
+      <section class="panel">
+        <h2>Volume by Panel</h2>
+        <div class="bars">
+          <div class="stacked-row" *ngFor="let p of panels">
+            <span class="bar-label">{{ p.panel }}</span>
+            <div class="bar-track">
+              <div class="bar-fill inproc" [style.width.%]="pct(p.inProcess, maxPanel)"
+                   [title]="p.inProcess + ' in process'"></div>
+              <div class="bar-fill reported" [style.width.%]="pct(p.reported, maxPanel)"
+                   [title]="p.reported + ' reported'"></div>
+            </div>
+            <span class="bar-value">{{ p.inProcess + p.reported }}</span>
+          </div>
+        </div>
+        <div class="legend">
+          <span><i class="dot inproc"></i> In process</span>
+          <span><i class="dot reported"></i> Reported</span>
+        </div>
+      </section>
+
+      <!-- Batch turnaround table -->
+      <section class="panel wide">
+        <h2>Batch Turnaround <small>(recent reported batches vs. earliest due date)</small></h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Batch</th>
+                <th>File</th>
+                <th>Created</th>
+                <th>Earliest Due</th>
+                <th class="num">Samples</th>
+                <th class="num">Days to Due</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let b of batches">
+                <td>#{{ b.batchId }}</td>
+                <td class="file">{{ b.batchFileName }}</td>
+                <td>{{ b.batchCreatedDate | date:'MMM d, HH:mm' }}</td>
+                <td>{{ b.earliestDueDate | date:'MMM d' }}</td>
+                <td class="num">{{ b.sampleCount }}</td>
+                <td class="num"><span class="pill" [ngClass]="dueClass(b.daysUntilDue)">{{ b.daysUntilDue }}</span></td>
+              </tr>
+              <tr *ngIf="!batches.length"><td colspan="6" class="empty">No recent batches.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </ng-container>
+</div>
